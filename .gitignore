@@ -1,0 +1,28 @@
+# Зависимости
+node_modules/
+
+# Сборка
+dist/
+coverage/
+
+# Прочее
+docs/
+
+# Кэши инструментов
+.vitest-cache/
+.vite/
+*.tsbuildinfo
+
+# Секреты и локальная конфигурация
+.env
+.env.*
+!.env.example
+nginx/*.conf
+!nginx/nginx.conf.example
+
+# Логи и временные файлы
+*.log
+npm-debug.log*
+yarn-error.log*
+.DS_Store
+Thumbs.db
