@@ -2,7 +2,11 @@ import { Semaphore } from '../lib/semaphore.js';
 import { upstreamError, upstreamTimeoutError } from '../lib/errors.js';
 import type { Logger } from '../lib/logger.js';
 import { buildKimiMessages } from './prompt.js';
-import { parseReagentsResponse, REAGENTS_JSON_SCHEMA, type Reagent } from './response.js';
+import {
+  parsePackagingClassResponse,
+  PACKAGING_JSON_SCHEMA,
+  type PackagingClass
+} from './response.js';
 
 /** Внутренняя ошибка, сигнализирующая о временном сбое (можно повторить запрос). */
 class RetryableKimiError extends Error {
@@ -51,18 +55,21 @@ export class KimiClient {
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
   }
 
-  /** Выполняет поиск реактивов. Бросает {@link AppError} при ошибках провайдера/формата. */
-  async findReagents(query: string): Promise<Reagent[]> {
-    return this.semaphore.run(() => this.requestWithRetries(query));
+  /**
+   * Определяет единую рекомендуемую группу упаковки для переданного списка реактивов.
+   * Бросает {@link AppError} при ошибках провайдера/формата.
+   */
+  async findPackagingClass(reagents: string): Promise<PackagingClass> {
+    return this.semaphore.run(() => this.requestWithRetries(reagents));
   }
 
-  private async requestWithRetries(query: string): Promise<Reagent[]> {
+  private async requestWithRetries(reagents: string): Promise<PackagingClass> {
     const { maxRetries, logger } = this.options;
     let attempt = 0;
 
     for (;;) {
       try {
-        return await this.performRequest(query);
+        return await this.performRequest(reagents);
       } catch (error) {
         if (!(error instanceof RetryableKimiError)) {
           throw error;
@@ -94,7 +101,7 @@ export class KimiClient {
     return Math.max(0, Math.round(exponential + jitter));
   }
 
-  private async performRequest(query: string): Promise<Reagent[]> {
+  private async performRequest(reagents: string): Promise<PackagingClass> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.options.timeoutMs);
 
@@ -108,7 +115,7 @@ export class KimiClient {
             'Accept': 'application/json',
             'Authorization': `Bearer ${this.options.apiKey}`
           },
-          body: JSON.stringify(this.buildRequestBody(query)),
+          body: JSON.stringify(this.buildRequestBody(reagents)),
           signal: controller.signal
         });
       } catch (error) {
@@ -143,7 +150,7 @@ export class KimiClient {
       if (content === null) {
         throw upstreamError();
       }
-      return parseReagentsResponse(content);
+      return parsePackagingClassResponse(content);
     } finally {
       clearTimeout(timer);
     }
@@ -160,15 +167,15 @@ export class KimiClient {
     }
   }
 
-  private buildRequestBody(query: string): Record<string, unknown> {
+  private buildRequestBody(reagents: string): Record<string, unknown> {
     const responseFormat =
       this.options.responseFormat === 'json_schema'
-        ? { type: 'json_schema', json_schema: REAGENTS_JSON_SCHEMA }
+        ? { type: 'json_schema', json_schema: PACKAGING_JSON_SCHEMA }
         : { type: 'json_object' };
 
     return {
       model: this.options.model,
-      messages: buildKimiMessages(query),
+      messages: buildKimiMessages(reagents),
       temperature: this.options.temperature,
       response_format: responseFormat,
       max_completion_tokens: this.options.maxCompletionTokens,

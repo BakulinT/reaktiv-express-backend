@@ -11,7 +11,7 @@ export interface ReagentsRouterOptions {
   rateLimiter: RequestHandler;
 }
 
-/** POST /search — поиск реактивов через Kimi. */
+/** POST /search — определение единой рекомендуемой группы упаковки для списка реактивов через Kimi. */
 export function createReagentsRouter(options: ReagentsRouterOptions): Router {
   const router = Router();
 
@@ -21,9 +21,9 @@ export function createReagentsRouter(options: ReagentsRouterOptions): Router {
     }
 
     const name = validateSearchBody(req.body, options.config.maxNameLength);
-    const reagents = await options.searchService.search(name);
+    const packagingClass = await options.searchService.search(name);
 
-    res.status(200).json(successResponse(reagents));
+    res.status(200).json(successResponse({ packagingClass }));
   });
 
   return router;

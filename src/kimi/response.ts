@@ -1,53 +1,38 @@
 import { z } from 'zod';
 import { upstreamError } from '../lib/errors.js';
-import { collapseWhitespace, normalizeSearchText } from '../lib/text.js';
 
-/** Допустимые значения класса упаковки. */
+/** Допустимые значения рекомендуемой группы упаковки. */
 export const PACKAGING_CLASSES = ['1', '2', '3', 'Нет упаковки'] as const;
 export type PackagingClass = (typeof PACKAGING_CLASSES)[number];
 
 /**
- * Fallback-значение класса упаковки, когда Kimi не указала класс
- * или он не входит в разрешенный список.
+ * Значение, обозначающее отсутствие рекомендуемой группы упаковки
+ * (когда ни для одного реактива группу определить не удалось).
  */
 export const NO_PACKAGING: PackagingClass = 'Нет упаковки';
 
-export interface Reagent {
-  name: string;
-  packagingClass: PackagingClass;
-}
-
 const PACKAGING_SET = new Set<string>(PACKAGING_CLASSES);
 
+/** Проверяет, что значение является допустимой группой упаковки. */
+export function isPackagingClass(value: unknown): value is PackagingClass {
+  return typeof value === 'string' && PACKAGING_SET.has(value);
+}
+
 /** JSON Schema для Structured Output Kimi (response_format = json_schema). */
-export const REAGENTS_JSON_SCHEMA = {
-  name: 'reagents_search_result',
+export const PACKAGING_JSON_SCHEMA = {
+  name: 'reagents_packaging_result',
   strict: true,
   schema: {
     type: 'object',
     additionalProperties: false,
-    required: ['reagents'],
+    required: ['packagingClass'],
     properties: {
-      reagents: {
-        type: 'array',
-        description: 'Список найденных реактивов. Пустой массив, если совпадений нет.',
-        items: {
-          type: 'object',
-          additionalProperties: false,
-          required: ['name', 'packagingClass'],
-          properties: {
-            name: {
-              type: 'string',
-              description: 'Название реактива, как оно указано в источнике данных.'
-            },
-            packagingClass: {
-              type: 'string',
-              enum: [...PACKAGING_CLASSES],
-              description:
-                'Класс упаковки: "1", "2", "3" или "Нет упаковки", если класс не определен.'
-            }
-          }
-        }
+      packagingClass: {
+        type: 'string',
+        enum: [...PACKAGING_CLASSES],
+        description:
+          'Единая рекомендуемая группа упаковки для всего списка реактивов: "1", "2", "3" ' +
+          'или "Нет упаковки", если группу определить не удалось.'
       }
     }
   }
@@ -58,22 +43,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /** Схема «сырого» ответа Kimi. Используется для проверки недоверенных данных. */
-const rawItemSchema = z.object({
-  name: z.string(),
-  packagingClass: z.unknown().optional()
-});
-
 const rawResponseSchema = z.object({
-  reagents: z.array(rawItemSchema)
+  packagingClass: z.unknown()
 });
 
 /**
- * Разбирает текстовый ответ Kimi (строка с JSON) в нормализованный список реактивов.
+ * Разбирает текстовый ответ Kimi (строка с JSON) в единую рекомендуемую группу упаковки.
  *
  * Бросает 502, если ответ не является валидным JSON или структура не соответствует схеме.
- * Пустой массив `reagents` — это корректный результат «совпадений нет».
+ * Значение "Нет упаковки" — корректный результат «группа не определена», а не ошибка.
  */
-export function parseReagentsResponse(content: string): Reagent[] {
+export function parsePackagingClassResponse(content: string): PackagingClass {
   let parsed: unknown;
   try {
     parsed = JSON.parse(content.trim());
@@ -86,30 +66,9 @@ export function parseReagentsResponse(content: string): Reagent[] {
     throw upstreamError();
   }
 
-  const reagents: Reagent[] = [];
-  const seen = new Set<string>();
-
-  for (const item of result.data.reagents) {
-    const name = collapseWhitespace(item.name);
-    if (name.length === 0) {
-      continue;
-    }
-
-    const dedupeKey = normalizeSearchText(name);
-    if (seen.has(dedupeKey)) {
-      continue;
-    }
-    seen.add(dedupeKey);
-
-    reagents.push({ name, packagingClass: resolvePackagingClass(item.packagingClass) });
-  }
-
-  return reagents;
+  return resolvePackagingClass(result.data.packagingClass);
 }
 
 function resolvePackagingClass(raw: unknown): PackagingClass {
-  if (typeof raw === 'string' && PACKAGING_SET.has(raw)) {
-    return raw as PackagingClass;
-  }
-  return NO_PACKAGING;
+  return isPackagingClass(raw) ? raw : NO_PACKAGING;
 }

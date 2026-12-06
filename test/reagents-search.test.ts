@@ -12,45 +12,32 @@ import {
 
 const SEARCH_PATH = '/api/v1/reagents/search';
 
+/** Достает системную инструкцию из тела запроса к Kimi для проверки промта. */
+function systemPromptFromBody(body: string): string {
+  const payload = JSON.parse(body) as { messages?: { role: string; content: string }[] };
+  return payload.messages?.find((message) => message.role === 'system')?.content ?? '';
+}
+
 describe('POST /api/v1/reagents/search', () => {
-  it('1. возвращает ожидаемый список реактивов', async () => {
-    const fetch = sequenceFetch(
-      kimiResponse([
-        { name: 'Ацетон', packagingClass: '2' },
-        { name: 'Серная кислота', packagingClass: '1' }
-      ])
-    );
+  it('1. возвращает единую рекомендуемую группу упаковки для всего списка', async () => {
+    const fetch = sequenceFetch(kimiResponse('1'));
     const { app } = createTestApp({ fetchImpl: fetch.fetchImpl });
 
-    const res = await request(app).post(SEARCH_PATH).send({ name: 'Ацетон' });
+    const res = await request(app)
+      .post(SEARCH_PATH)
+      .send({ name: 'Ацетон, Серная кислота, Натрий' });
 
     expect(res.status).toBe(200);
     expect(res.body).toEqual({
       status: 'success',
-      data: [
-        { name: 'Ацетон', packagingClass: '2' },
-        { name: 'Серная кислота', packagingClass: '1' }
-      ],
+      data: { packagingClass: '1' },
       errors: []
     });
     expect(fetch.calls()).toBe(1);
   });
 
-  it('2. нормализует пробелы по краям и использует кэш для эквивалентных запросов', async () => {
-    const fetch = sequenceFetch(kimiResponse([{ name: 'Натрий', packagingClass: '3' }]));
-    const { app } = createTestApp({ fetchImpl: fetch.fetchImpl });
-
-    const first = await request(app).post(SEARCH_PATH).send({ name: 'Натрий' });
-    const second = await request(app).post(SEARCH_PATH).send({ name: '  натрий  ' });
-
-    expect(first.status).toBe(200);
-    expect(second.status).toBe(200);
-    expect(second.body).toEqual(first.body);
-    expect(fetch.calls()).toBe(1);
-  });
-
-  it('3. отклоняет пустую строку и строку из пробелов', async () => {
-    const { app } = createTestApp({ fetchImpl: sequenceFetch(kimiResponse([])).fetchImpl });
+  it('2. отклоняет пустую строку и строку из пробелов', async () => {
+    const { app } = createTestApp({ fetchImpl: sequenceFetch(kimiResponse('Нет упаковки')).fetchImpl });
 
     for (const name of ['', '   ', '\t\n']) {
       const res = await request(app).post(SEARCH_PATH).send({ name });
@@ -63,8 +50,10 @@ describe('POST /api/v1/reagents/search', () => {
     }
   });
 
-  it('4. отклоняет отсутствующее поле, неверный тип и слишком длинное название', async () => {
-    const { app, config } = createTestApp({ fetchImpl: sequenceFetch(kimiResponse([])).fetchImpl });
+  it('3. отклоняет отсутствующее поле, неверный тип и слишком длинный список', async () => {
+    const { app, config } = createTestApp({
+      fetchImpl: sequenceFetch(kimiResponse('Нет упаковки')).fetchImpl
+    });
 
     const missing = await request(app).post(SEARCH_PATH).send({});
     expect(missing.status).toBe(400);
@@ -80,8 +69,10 @@ describe('POST /api/v1/reagents/search', () => {
     expect(tooLong.body.errors[0].code).toBe('VALIDATION_ERROR');
   });
 
-  it('5. возвращает контролируемую ошибку при некорректном JSON', async () => {
-    const { app } = createTestApp({ fetchImpl: sequenceFetch(kimiResponse([])).fetchImpl });
+  it('4. возвращает контролируемую ошибку при некорректном JSON', async () => {
+    const { app } = createTestApp({
+      fetchImpl: sequenceFetch(kimiResponse('Нет упаковки')).fetchImpl
+    });
 
     const res = await request(app)
       .post(SEARCH_PATH)
@@ -96,43 +87,67 @@ describe('POST /api/v1/reagents/search', () => {
     });
   });
 
-  it('6. корректный ответ Kimi без совпадений возвращает 200 и пустой список', async () => {
-    const fetch = sequenceFetch(kimiResponse([]));
+  it('5. возвращает "Нет упаковки", если группа не определена ни для одного реактива', async () => {
+    const fetch = sequenceFetch(kimiResponse('Нет упаковки'));
     const { app } = createTestApp({ fetchImpl: fetch.fetchImpl });
 
-    const res = await request(app).post(SEARCH_PATH).send({ name: 'Несуществующий реактив' });
+    const res = await request(app).post(SEARCH_PATH).send({ name: 'Некие вещества' });
 
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ status: 'success', data: [], errors: [] });
-    expect(fetch.calls()).toBe(1);
+    expect(res.body).toEqual({
+      status: 'success',
+      data: { packagingClass: 'Нет упаковки' },
+      errors: []
+    });
   });
 
-  it('7. заменяет отсутствующий или некорректный класс упаковки на "Нет упаковки"', async () => {
-    const fetch = sequenceFetch(
-      kimiResponse([
-        { name: 'Без класса' },
-        { name: 'Неверный класс', packagingClass: '9' },
-        { name: 'Числовой класс', packagingClass: 2 },
-        { name: 'Дубликат', packagingClass: '1' },
-        { name: 'дубликат', packagingClass: '1' },
-        { name: '   ', packagingClass: '1' }
-      ])
-    );
+  it('6. выбирает наиболее приоритетную группу и инструктирует Kimi о приоритете', async () => {
+    const fetch = sequenceFetch(kimiResponse('1'));
     const { app } = createTestApp({ fetchImpl: fetch.fetchImpl });
 
-    const res = await request(app).post(SEARCH_PATH).send({ name: 'тест' });
+    const res = await request(app)
+      .post(SEARCH_PATH)
+      .send({ name: 'Вещество группы II, Вещество группы I' });
 
     expect(res.status).toBe(200);
-    expect(res.body.data).toEqual([
-      { name: 'Без класса', packagingClass: 'Нет упаковки' },
-      { name: 'Неверный класс', packagingClass: 'Нет упаковки' },
-      { name: 'Числовой класс', packagingClass: 'Нет упаковки' },
-      { name: 'Дубликат', packagingClass: '1' }
-    ]);
+    expect(res.body.data).toEqual({ packagingClass: '1' });
+
+    const prompt = systemPromptFromBody(fetch.bodies[0] ?? '');
+    expect(prompt).toContain('наиболее приоритетная');
+    expect(prompt).toContain('"1" старше "2"');
+    expect(prompt).toContain('"2" старше "3"');
   });
 
-  it('8. не отдает невалидную структуру ответа Kimi как успешный результат', async () => {
-    const invalidStructures = ['not json at all', '{"reagents":"no"}', '{"items":[]}', '{}'];
+  it('7. неопределённые реактивы не влияют на итоговый выбор группы', async () => {
+    const fetch = sequenceFetch(kimiResponse('2'));
+    const { app } = createTestApp({ fetchImpl: fetch.fetchImpl });
+
+    const res = await request(app)
+      .post(SEARCH_PATH)
+      .send({ name: 'Известный реактив, Неизвестный реактив' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual({ packagingClass: '2' });
+
+    const prompt = systemPromptFromBody(fetch.bodies[0] ?? '');
+    expect(prompt).toContain('группа не определена');
+    expect(prompt).toContain('не влияют на итоговый выбор');
+  });
+
+  it('8. заменяет некорректное или отсутствующее значение группы на "Нет упаковки"', async () => {
+    for (const content of ['{"packagingClass":"9"}', '{"packagingClass":null}']) {
+      const fetch = sequenceFetch(kimiContentResponse(content));
+      const { app } = createTestApp({ fetchImpl: fetch.fetchImpl });
+
+      const res = await request(app).post(SEARCH_PATH).send({ name: 'тест' });
+
+      expect(res.status).toBe(200);
+      expect(res.body.data).toEqual({ packagingClass: 'Нет упаковки' });
+    }
+  });
+
+  it('9. не отдает невалидную структуру ответа Kimi как успешный результат', async () => {
+    const invalidStructures = ['not json at all', '{"items":[]}', '{}'];
 
     for (const content of invalidStructures) {
       const fetch = sequenceFetch(kimiContentResponse(content));
@@ -149,7 +164,7 @@ describe('POST /api/v1/reagents/search', () => {
     }
   });
 
-  it('9a. ошибка авторизации Kimi возвращает 502 без повторов', async () => {
+  it('10. ошибка авторизации Kimi возвращает 502 без повторов', async () => {
     const fetch = sequenceFetch(kimiErrorResponse(401));
     const { app } = createTestApp({ fetchImpl: fetch.fetchImpl });
 
@@ -160,7 +175,7 @@ describe('POST /api/v1/reagents/search', () => {
     expect(fetch.calls()).toBe(1);
   });
 
-  it('9b. ответ 429 возвращает 502 после исчерпания повторов', async () => {
+  it('11. ответ 429 возвращает 502 после исчерпания повторов', async () => {
     const fetch = sequenceFetch(kimiErrorResponse(429, { 'retry-after': '0' }));
     const { app } = createTestApp({ env: { KIMI_MAX_RETRIES: '0' }, fetchImpl: fetch.fetchImpl });
 
@@ -170,7 +185,7 @@ describe('POST /api/v1/reagents/search', () => {
     expect(res.body.errors[0].code).toBe('UPSTREAM_ERROR');
   });
 
-  it('9c. ответ 5xx возвращает 502', async () => {
+  it('12. ответ 5xx возвращает 502', async () => {
     const fetch = sequenceFetch(kimiErrorResponse(503));
     const { app } = createTestApp({ env: { KIMI_MAX_RETRIES: '0' }, fetchImpl: fetch.fetchImpl });
 
@@ -180,7 +195,7 @@ describe('POST /api/v1/reagents/search', () => {
     expect(res.body.errors[0].code).toBe('UPSTREAM_ERROR');
   });
 
-  it('9d. сетевой сбой возвращает 502', async () => {
+  it('13. сетевой сбой возвращает 502', async () => {
     const { app } = createTestApp({
       env: { KIMI_MAX_RETRIES: '0' },
       fetchImpl: networkErrorFetch()
@@ -192,7 +207,7 @@ describe('POST /api/v1/reagents/search', () => {
     expect(res.body.errors[0].code).toBe('UPSTREAM_ERROR');
   });
 
-  it('9e. таймаут запроса возвращает 504', async () => {
+  it('14. таймаут запроса возвращает 504', async () => {
     const { app } = createTestApp({
       env: { KIMI_TIMEOUT_MS: '1000' },
       fetchImpl: hangingFetch()
@@ -204,27 +219,15 @@ describe('POST /api/v1/reagents/search', () => {
     expect(res.body.errors[0].code).toBe('UPSTREAM_TIMEOUT');
   });
 
-  it('10. повторный идентичный запрос использует кэш и не вызывает Kimi повторно', async () => {
-    const fetch = sequenceFetch(kimiResponse([{ name: 'Этанол', packagingClass: '1' }]));
+  it('15. не кэширует ответы: повторный идентичный список снова обращается к Kimi', async () => {
+    const fetch = sequenceFetch(kimiResponse('1'));
     const { app } = createTestApp({ fetchImpl: fetch.fetchImpl });
 
-    const first = await request(app).post(SEARCH_PATH).send({ name: 'Этанол' });
-    const second = await request(app).post(SEARCH_PATH).send({ name: 'Этанол' });
+    const first = await request(app).post(SEARCH_PATH).send({ name: 'Ацетон, Натрий' });
+    const second = await request(app).post(SEARCH_PATH).send({ name: 'Ацетон, Натрий' });
 
     expect(first.status).toBe(200);
     expect(second.body).toEqual(first.body);
-    expect(fetch.calls()).toBe(1);
-  });
-
-  it('11. не кэширует ошибки Kimi', async () => {
-    const fetch = sequenceFetch(kimiErrorResponse(401));
-    const { app } = createTestApp({ fetchImpl: fetch.fetchImpl });
-
-    const first = await request(app).post(SEARCH_PATH).send({ name: 'тест' });
-    const second = await request(app).post(SEARCH_PATH).send({ name: 'тест' });
-
-    expect(first.status).toBe(502);
-    expect(second.status).toBe(502);
     expect(fetch.calls()).toBe(2);
   });
 });

@@ -18,12 +18,7 @@ export interface AppConfig {
     responseFormat: 'json_schema' | 'json_object';
     maxCompletionTokens: number;
   };
-  cache: {
-    enabled: boolean;
-    redisUrl: string | undefined;
-    ttlSeconds: number;
-    negativeTtlSeconds: number;
-  };
+  redisUrl: string | undefined;
   rateLimit: {
     windowMs: number;
     max: number;
@@ -37,12 +32,6 @@ export interface AppConfig {
 export class ConfigError extends Error {
   override name = 'ConfigError';
 }
-
-const boolEnv = (defaultValue: 'true' | 'false') =>
-  z
-    .enum(['true', 'false', '1', '0'])
-    .default(defaultValue)
-    .transform((value) => value === 'true' || value === '1');
 
 const intEnv = (defaultValue: number, min: number, max: number) =>
   z.coerce.number().int().min(min).max(max).default(defaultValue);
@@ -77,10 +66,7 @@ const envSchema = z.object({
   KIMI_RESPONSE_FORMAT: z.enum(['json_schema', 'json_object']).default('json_schema'),
   KIMI_MAX_COMPLETION_TOKENS: intEnv(2048, 64, 131072),
 
-  CACHE_ENABLED: boolEnv('true'),
   REDIS_URL: z.string().optional(),
-  CACHE_TTL_SECONDS: intEnv(86400, 1, 2592000),
-  CACHE_NEGATIVE_TTL_SECONDS: intEnv(60, 1, 3600),
 
   RATE_LIMIT_WINDOW_MS: intEnv(60000, 1000, 3600000),
   RATE_LIMIT_MAX: intEnv(30, 1, 100000),
@@ -153,12 +139,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       responseFormat: value.KIMI_RESPONSE_FORMAT,
       maxCompletionTokens: value.KIMI_MAX_COMPLETION_TOKENS
     },
-    cache: {
-      enabled: value.CACHE_ENABLED,
-      redisUrl: redisUrl && redisUrl.length > 0 ? redisUrl : undefined,
-      ttlSeconds: value.CACHE_TTL_SECONDS,
-      negativeTtlSeconds: value.CACHE_NEGATIVE_TTL_SECONDS
-    },
+    redisUrl: redisUrl && redisUrl.length > 0 ? redisUrl : undefined,
     rateLimit: {
       windowMs: value.RATE_LIMIT_WINDOW_MS,
       max: value.RATE_LIMIT_MAX

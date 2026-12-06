@@ -1,6 +1,5 @@
 import express, { type Express, type RequestHandler } from 'express';
 import helmet from 'helmet';
-import type { CacheStore } from '../cache/types.js';
 import type { AppConfig } from '../config/env.js';
 import type { Logger } from '../lib/logger.js';
 import type { ReagentSearchService } from '../search/service.js';
@@ -14,7 +13,6 @@ export interface AppDependencies {
   config: AppConfig;
   logger: Logger;
   searchService: ReagentSearchService;
-  cache: CacheStore;
   rateLimiter: RequestHandler;
 }
 
@@ -23,7 +21,7 @@ export interface AppDependencies {
  * Порядок middleware: безопасность → контекст → CORS → парсинг тела → маршруты → 404 → обработчик ошибок.
  */
 export function createApp(deps: AppDependencies): Express {
-  const { config, logger, searchService, cache, rateLimiter } = deps;
+  const { config, logger, searchService, rateLimiter } = deps;
   const app = express();
 
   app.disable('x-powered-by');
@@ -35,7 +33,7 @@ export function createApp(deps: AppDependencies): Express {
   app.use(createCorsMiddleware());
   app.use(express.json({ limit: config.bodyLimit }));
 
-  app.use('/health', createHealthRouter({ cache }));
+  app.use('/health', createHealthRouter());
   app.use(
     '/api/v1/reagents',
     createReagentsRouter({ searchService, config, rateLimiter })

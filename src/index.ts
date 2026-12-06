@@ -1,8 +1,6 @@
 import type { Server } from 'node:http';
 import type { Redis } from 'ioredis';
-import { RedisCacheStore } from './cache/redis.js';
-import { MemoryCacheStore, type CacheStore } from './cache/types.js';
-import { loadConfig, ConfigError, type AppConfig } from './config/env.js';
+import { loadConfig, ConfigError } from './config/env.js';
 import { createApp } from './http/app.js';
 import { createSearchRateLimiter } from './http/rateLimit.js';
 import { KimiClient } from './kimi/client.js';
@@ -26,20 +24,10 @@ async function main(): Promise<void> {
     pretty: config.nodeEnv === 'development'
   });
 
-  const redis = config.cache.redisUrl ? createRedisClient(config.cache.redisUrl, logger) : null;
-  const cache = createCacheStore(config, redis);
+  const redis = config.redisUrl ? createRedisClient(config.redisUrl, logger) : null;
 
   const kimi = new KimiClient({ ...config.kimi, logger });
-  const searchService = new ReagentSearchService({
-    kimi,
-    cache,
-    cacheEnabled: config.cache.enabled,
-    ttlSeconds: config.cache.ttlSeconds,
-    negativeTtlSeconds: config.cache.negativeTtlSeconds,
-    model: config.kimi.model,
-    responseFormat: config.kimi.responseFormat,
-    logger
-  });
+  const searchService = new ReagentSearchService({ kimi });
 
   const rateLimiter = createSearchRateLimiter({
     windowMs: config.rateLimit.windowMs,
@@ -48,14 +36,13 @@ async function main(): Promise<void> {
     logger
   });
 
-  const app = createApp({ config, logger, searchService, cache, rateLimiter });
+  const app = createApp({ config, logger, searchService, rateLimiter });
 
   const server = app.listen(config.port, () => {
     logger.info(
       {
         port: config.port,
         nodeEnv: config.nodeEnv,
-        cache: cache.kind,
         rateLimit: redis ? 'redis' : 'memory',
         model: config.kimi.model
       },
@@ -67,17 +54,8 @@ async function main(): Promise<void> {
 }
 
 /**
- * Выбирает реализацию кэша: Redis при наличии REDIS_URL, иначе — in-memory
- * (один экземпляр приложения). Health-endpoint использует ее для проверки готовности.
+ * Корректно останавливает сервер и освобождает соединения по сигналам ОС.
  */
-function createCacheStore(config: AppConfig, redis: Redis | null): CacheStore {
-  if (config.cache.enabled && redis) {
-    return new RedisCacheStore(redis);
-  }
-  return new MemoryCacheStore();
-}
-
-/** Корректно останавливает сервер и освобождает соединения по сигналам ОС. */
 function registerShutdown(runtime: Runtime): void {
   let shuttingDown = false;
 

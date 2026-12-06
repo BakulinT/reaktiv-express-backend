@@ -1,4 +1,4 @@
-import type { Reagent } from '../kimi/response.js';
+import type { PackagingClass } from '../kimi/response.js';
 import type { ErrorCode } from '../lib/errors.js';
 
 export interface ApiErrorItem {
@@ -12,14 +12,19 @@ export interface ApiErrorResponse {
   errors: ApiErrorItem[];
 }
 
+/** Единая рекомендуемая группа упаковки для всего списка реактивов. */
+export interface PackagingResult {
+  packagingClass: PackagingClass;
+}
+
 export interface ApiSuccessResponse {
   status: 'success';
-  data: Reagent[];
+  data: PackagingResult;
   errors: [];
 }
 
 /** Успешный ответ единого формата. */
-export function successResponse(data: Reagent[]): ApiSuccessResponse {
+export function successResponse(data: PackagingResult): ApiSuccessResponse {
   return { status: 'success', data, errors: [] };
 }
 

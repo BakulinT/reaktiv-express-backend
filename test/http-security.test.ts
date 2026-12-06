@@ -7,7 +7,7 @@ const SEARCH_PATH = '/api/v1/reagents/search';
 
 describe('Ограничение частоты запросов', () => {
   it('12. возвращает 429 при превышении лимита', async () => {
-    const fetch = sequenceFetch(kimiResponse([{ name: 'Ацетон', packagingClass: '2' }]));
+    const fetch = sequenceFetch(kimiResponse('2'));
     const { app } = createTestApp({
       env: { RATE_LIMIT_MAX: '1', RATE_LIMIT_WINDOW_MS: '60000' },
       fetchImpl: fetch.fetchImpl
@@ -28,7 +28,7 @@ describe('Ограничение частоты запросов', () => {
 
 describe('CORS', () => {
   it('13. разрешает настроенный origin и отклоняет неразрешенный', async () => {
-    const fetch = sequenceFetch(kimiResponse([]));
+    const fetch = sequenceFetch(kimiResponse('Нет упаковки'));
     const { app } = createTestApp({
       env: { CORS_ORIGINS: 'https://allowed.example' },
       fetchImpl: fetch.fetchImpl
@@ -58,7 +58,7 @@ describe('CORS', () => {
   it('13. корректно обрабатывает preflight OPTIONS', async () => {
     const { app } = createTestApp({
       env: { CORS_ORIGINS: 'https://allowed.example' },
-      fetchImpl: sequenceFetch(kimiResponse([])).fetchImpl
+      fetchImpl: sequenceFetch(kimiResponse('Нет упаковки')).fetchImpl
     });
 
     const res = await request(app)
@@ -73,7 +73,7 @@ describe('CORS', () => {
   it('разрешает запросы без заголовка Origin (server-to-server)', async () => {
     const { app } = createTestApp({
       env: { CORS_ORIGINS: 'https://allowed.example' },
-      fetchImpl: sequenceFetch(kimiResponse([])).fetchImpl
+      fetchImpl: sequenceFetch(kimiResponse('Нет упаковки')).fetchImpl
     });
 
     const res = await request(app).post(SEARCH_PATH).send({ name: 'Ацетон' });
@@ -113,7 +113,7 @@ describe('Обработка ошибок', () => {
   });
 
   it('возвращает 404 для неизвестного маршрута', async () => {
-    const { app } = createTestApp({ fetchImpl: sequenceFetch(kimiResponse([])).fetchImpl });
+    const { app } = createTestApp({ fetchImpl: sequenceFetch(kimiResponse('Нет упаковки')).fetchImpl });
 
     const res = await request(app).get('/api/v1/unknown');
 
@@ -130,7 +130,7 @@ describe('Health-эндпоинты', () => {
     expect(res.body.status).toBe('ok');
   });
 
-  it('GET /health/ready возвращает 200 при доступном хранилище', async () => {
+  it('GET /health/ready возвращает 200', async () => {
     const { app } = createTestApp();
     const res = await request(app).get('/health/ready');
     expect(res.status).toBe(200);

@@ -1,5 +1,4 @@
 import type { Express } from 'express';
-import { MemoryCacheStore, type CacheStore } from '../src/cache/types.js';
 import { loadConfig, type AppConfig } from '../src/config/env.js';
 import { createApp } from '../src/http/app.js';
 import { createSearchRateLimiter } from '../src/http/rateLimit.js';
@@ -21,24 +20,21 @@ export function buildConfig(overrides: Record<string, string> = {}): AppConfig {
 export interface TestAppOptions {
   env?: Record<string, string>;
   fetchImpl?: typeof fetch;
-  cache?: CacheStore;
   searchService?: ReagentSearchService;
 }
 
 export interface TestApp {
   app: Express;
   config: AppConfig;
-  cache: CacheStore;
   logger: Logger;
 }
 
-/** Тестовое приложение с подмененным HTTP-клиентом Kimi и in-memory кэшем. */
+/** Тестовое приложение с подмененным HTTP-клиентом Kimi. */
 export function createTestApp(options: TestAppOptions = {}): TestApp {
   const config = buildConfig(options.env);
   const logger = createLogger({ level: 'silent' });
-  const cache = options.cache ?? new MemoryCacheStore();
 
-  const searchService = options.searchService ?? createSearchService(config, cache, options.fetchImpl, logger);
+  const searchService = options.searchService ?? createSearchService(config, options.fetchImpl, logger);
 
   const rateLimiter = createSearchRateLimiter({
     windowMs: config.rateLimit.windowMs,
@@ -47,13 +43,12 @@ export function createTestApp(options: TestAppOptions = {}): TestApp {
     logger
   });
 
-  const app = createApp({ config, logger, searchService, cache, rateLimiter });
-  return { app, config, cache, logger };
+  const app = createApp({ config, logger, searchService, rateLimiter });
+  return { app, config, logger };
 }
 
 function createSearchService(
   config: AppConfig,
-  cache: CacheStore,
   fetchImpl: typeof fetch | undefined,
   logger: Logger
 ): ReagentSearchService {
@@ -62,22 +57,14 @@ function createSearchService(
     logger,
     ...(fetchImpl ? { fetchImpl } : {})
   });
-  return new ReagentSearchService({
-    kimi,
-    cache,
-    cacheEnabled: config.cache.enabled,
-    ttlSeconds: config.cache.ttlSeconds,
-    negativeTtlSeconds: config.cache.negativeTtlSeconds,
-    model: config.kimi.model,
-    responseFormat: config.kimi.responseFormat,
-    logger
-  });
+  return new ReagentSearchService({ kimi });
 }
 
 export interface FetchStub {
   fetchImpl: typeof fetch;
   calls: () => number;
   urls: string[];
+  bodies: string[];
 }
 
 /** Фабрика ответа: каждый вызов создает новый Response с непрочитанным телом. */
@@ -91,8 +78,12 @@ export type ResponseFactory = () => Response;
 export function sequenceFetch(...responses: ResponseFactory[]): FetchStub {
   let index = 0;
   const urls: string[] = [];
-  const fetchImpl = (async (input: string | URL | Request) => {
+  const bodies: string[] = [];
+  const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
     urls.push(typeof input === 'string' ? input : input.toString());
+    if (typeof init?.body === 'string') {
+      bodies.push(init.body);
+    }
     const factory = responses[Math.min(index, responses.length - 1)];
     index += 1;
     if (!factory) {
@@ -101,7 +92,7 @@ export function sequenceFetch(...responses: ResponseFactory[]): FetchStub {
     return factory();
   }) as typeof fetch;
 
-  return { fetchImpl, calls: () => index, urls };
+  return { fetchImpl, calls: () => index, urls, bodies };
 }
 
 /** fetch, который всегда завершается сетевой ошибкой. */
@@ -124,9 +115,9 @@ export function hangingFetch(): typeof fetch {
   }) as typeof fetch;
 }
 
-/** Успешный ответ Kimi со списком реактивов внутри content. */
-export function kimiResponse(reagents: unknown): ResponseFactory {
-  return kimiContentResponse(JSON.stringify({ reagents }));
+/** Успешный ответ Kimi с рекомендуемой группой упаковки внутри content. */
+export function kimiResponse(packagingClass: string): ResponseFactory {
+  return kimiContentResponse(JSON.stringify({ packagingClass }));
 }
 
 /** Ответ Kimi с произвольным содержимым message.content. */
